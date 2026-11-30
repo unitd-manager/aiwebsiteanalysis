@@ -254,3 +254,52 @@ export function staleCopyright(text, now = new Date()) {
   const year = Number(m[1]);
   return year < now.getUTCFullYear() ? { year, evidence: m[0] } : null;
 }
+
+// ---- Wrong-place links and SEO tags ----
+const siteBase = (url) => new URL(url).hostname.replace(/^www\./i, '').toLowerCase();
+const hostOf = (url, baseUrl) => { try { return new URL(url, baseUrl).hostname.replace(/^www\./i, '').toLowerCase(); } catch { return null; } };
+// Sub-sites that are a back end or test copy, not the public site (admin.example.com, dev.example.com...).
+const BACKEND_LABEL = /^(admin|cms|wp|wordpress|backend|dev|develop|staging|stage|test|uat|qa|preview|sandbox|old|beta|demo)$/i;
+
+/** Link pointing at the site's own back-end or test sub-site, e.g. admin.example.com from www.example.com. */
+export function backendHost(link, siteUrl) {
+  const base = siteBase(siteUrl);
+  const host = hostOf(link);
+  if (!host || host === base || !host.endsWith(`.${base}`)) return null;
+  return BACKEND_LABEL.test(host.slice(0, -base.length - 1).split('.').pop()) ? host : null;
+}
+
+/** Plain-language reason when a link address itself is typed wrong (not just a dead page). */
+export function malformedLinkReason(link, siteUrl) {
+  let host;
+  try { host = new URL(link).hostname.toLowerCase(); } catch { return null; }
+  const base = siteBase(siteUrl);
+  const bare = host.replace(/^www\./, '');
+  if (bare !== base && bare.startsWith(base) && bare[base.length] !== '.') return `Missing "/" after ${base} in the link address`;
+  if (!host.includes('.') && host !== 'localhost') return `Link address is not valid: "${host}" looks like a page name typed without the "/" at the start`;
+  return null;
+}
+
+/** SEO problems in a page's <head>: canonical/og:url on another site, noindex, missing title or description. */
+export function seoProblems(html, siteUrl) {
+  const s = String(html);
+  const tag = (re) => s.match(re)?.[0] || null;
+  const base = siteBase(siteUrl);
+  const out = [];
+  const canonical = attr(tag(/<link\b[^>]*\brel\s*=\s*["']canonical["'][^>]*>/i) || '', 'href');
+  const canonicalHost = canonical && hostOf(canonical, siteUrl);
+  if (canonicalHost && canonicalHost !== base) {
+    out.push({ severity: 'high', detail: `Google is told the main copy of this page is on ${canonicalHost}, not ${base} (canonical tag). Search results can show or rank the wrong site.`, evidence: `canonical tag points to ${canonicalHost}` });
+  }
+  const ogUrl = attr(tag(/<meta\b[^>]*\bproperty\s*=\s*["']og:url["'][^>]*>/i) || '', 'content');
+  const ogHost = ogUrl && hostOf(ogUrl, siteUrl);
+  if (ogHost && ogHost !== base) {
+    out.push({ severity: 'medium', detail: `When this page is shared (WhatsApp, LinkedIn...), the preview links to ${ogHost}, not ${base} (og:url tag).`, evidence: `og:url tag points to ${ogHost}` });
+  }
+  const robots = attr(tag(/<meta\b[^>]*\bname\s*=\s*["']robots["'][^>]*>/i) || '', 'content') || '';
+  if (/noindex/i.test(robots)) out.push({ severity: 'high', detail: 'Page is hidden from Google (robots "noindex").', evidence: 'robots meta tag says noindex' });
+  if (!pageTitle(s)) out.push({ severity: 'medium', detail: 'Page has no title (the <title> shown in Google and browser tabs).', evidence: 'page has no <title>' });
+  const desc = attr(tag(/<meta\b[^>]*\bname\s*=\s*["']description["'][^>]*>/i) || '', 'content');
+  if (!desc || !desc.trim()) out.push({ severity: 'low', detail: 'Page has no meta description (the summary Google shows under the title).', evidence: 'page has no meta description' });
+  return out;
+}

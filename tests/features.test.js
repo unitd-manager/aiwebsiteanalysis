@@ -158,3 +158,32 @@ test('a scan during an outage is marked unreachable; 404s and a few timeouts are
   assert.equal(unreachableReason(notFound, 10), null);
   assert.equal(unreachableReason([], 0), null);
 });
+
+test('SEO tags and links that point to the wrong site are found', async () => {
+  const { seoProblems, backendHost, malformedLinkReason } = await import('../server/pages.js');
+  const site = 'https://www.qbotica.com/';
+  const bad = `<html><head><title>AI Agents</title><meta name="description" content="x">
+    <link rel="canonical" href="https://admin.qbotica.com/services/ai-agents/"/>
+    <meta property="og:url" content="https://admin.qbotica.com/services/ai-agents/"/></head><body></body></html>`;
+  const found = seoProblems(bad, site);
+  assert.equal(found.length, 2);
+  assert.match(found[0].detail, /admin\.qbotica\.com, not qbotica\.com \(canonical/);
+  assert.match(found[1].detail, /og:url/);
+  // Same site with or without www is fine; relative canonical is fine.
+  const good = '<title>Home</title><meta name="description" content="Hi"><link rel="canonical" href="https://qbotica.com/"><meta property="og:url" content="/">';
+  assert.deepEqual(seoProblems(good, site), []);
+  const hidden = seoProblems('<meta name="robots" content="noindex, nofollow">', site).map((p) => p.evidence);
+  assert.deepEqual(hidden, ['robots meta tag says noindex', 'page has no <title>', 'page has no meta description']);
+
+  assert.equal(backendHost('https://admin.qbotica.com/newsroom/x/', site), 'admin.qbotica.com');
+  assert.equal(backendHost('https://dev.qbotica.com/', site), 'dev.qbotica.com');
+  assert.equal(backendHost('https://www.qbotica.com/about', site), null);
+  assert.equal(backendHost('https://blog.qbotica.com/', site), null);
+  assert.equal(backendHost('https://admin.other.com/', site), null);
+
+  assert.match(malformedLinkReason('https://www.qbotica.comcase-studies/x', site), /Missing "\/" after qbotica\.com/);
+  assert.match(malformedLinkReason('https://qbotica.comusecases/x', site), /Missing "\/"/);
+  assert.match(malformedLinkReason('http://services/', site), /"services" looks like a page name/);
+  assert.equal(malformedLinkReason('https://www.qbotica.com/case-studies', site), null);
+  assert.equal(malformedLinkReason('https://qbotica.com.au/x', site), null);
+});

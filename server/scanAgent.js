@@ -10,7 +10,7 @@
 import { StateGraph, Annotation, START, END } from '@langchain/langgraph';
 import { pool, toSql } from './db.js';
 import { USER_AGENT, readCapped, describeFetchError, isCertError, lenientGet } from './checks/uptime.js';
-import { pageText, pageTitle, extractLinks, extractLinkDetails, extractImages, isDevHost, isPageLink, findErrorMessages, expiredEventDates, staleCopyright } from './pages.js';
+import { pageText, pageTitle, extractLinks, extractLinkDetails, extractImages, isDevHost, isPageLink, findErrorMessages, expiredEventDates, staleCopyright, seoProblems, backendHost, malformedLinkReason } from './pages.js';
 import { createChatModel, isAiEnabled, textOf } from './ai.js';
 import { raiseAlert } from './notify.js';
 import { classifyIssues, loadIssueMemory, setIssueStatus } from './issues.js';
@@ -72,7 +72,7 @@ async function crawl(state) {
       }
       const links = extractLinks(p.html, p.finalUrl);
       const { images, emptyTags } = extractImages(p.html, p.finalUrl);
-      pages.push({ url: p.finalUrl, title: pageTitle(p.html), text: pageText(p.html), links, linkInfo: extractLinkDetails(p.html, p.finalUrl), images, emptyTags });
+      pages.push({ url: p.finalUrl, title: pageTitle(p.html), text: pageText(p.html), links, linkInfo: extractLinkDetails(p.html, p.finalUrl), images, emptyTags, seo: seoProblems(p.html, state.site.url) });
       for (const link of links) {
         const u = new URL(link);
         if (u.hostname.replace(/^www\./, '') !== host || !isPageLink(link) || /^\/(_next|wp-json|wp-admin|cdn-cgi)\//.test(u.pathname)) continue;
@@ -132,16 +132,18 @@ async function checkLinks(state) {
       if (r.status === 0 || (r.status >= 400 && ![401, 403, 405, 429, 999].includes(r.status))) {
         const timedOut = r.status === 0 && /No response within/.test(r.error || '');
         const internal = new URL(link).hostname.replace(/^www\./, '') === new URL(state.site.url).hostname.replace(/^www\./, '');
+        // A typo in the address itself (no "/" after .com, page name without "/") gets a clear reason.
+        const typo = malformedLinkReason(link, state.site.url);
         issues.push({
           type: 'broken_link',
           // External sites that just time out often block bots; flag them for a manual look, not as broken.
-          severity: timedOut && !internal ? 'low' : (r.status === 404 || r.status === 410 || r.status === 0 ? 'high' : 'medium'),
+          severity: typo ? 'high' : timedOut && !internal ? 'low' : (r.status === 404 || r.status === 410 || r.status === 0 ? 'high' : 'medium'),
           page_url: whereUsed.get(link)[0].url,
           // Every page that has this link, plus its text and place on the page, so people can find it.
           found_on: whereUsed.get(link).map((p) => p.url),
           link_text: whereUsed.get(link)[0].linkInfo?.[link]?.text || null,
           location: whereUsed.get(link)[0].linkInfo?.[link]?.where || null,
-          detail: timedOut && !internal ? 'Link did not respond in 15s (site may block bots, check manually)' : `Broken link (${r.status ? `HTTP ${r.status}` : r.error})`,
+          detail: typo || (timedOut && !internal ? 'Link did not respond in 15s (site may block bots, check manually)' : `Broken link (${r.status ? `HTTP ${r.status}` : r.error})`),
           evidence: link
         });
       }
@@ -231,6 +233,7 @@ async function ruleChecks(state) {
   const issues = [];
   const now = new Date(state.now);
   let copyrightFlagged = false;
+  const brokenLinks = new Set((state.issues || []).filter((i) => i.type === 'broken_link').map((i) => i.evidence));
   for (const page of state.pages) {
     for (const e of findErrorMessages(page.text)) issues.push({ type: 'site_error', severity: 'high', page_url: page.url, detail: e.label, evidence: e.evidence });
     const seenDates = new Set();
@@ -238,6 +241,16 @@ async function ruleChecks(state) {
       if (seenDates.has(d.raw)) continue;
       seenDates.add(d.raw);
       issues.push({ type: 'expired_date', severity: 'medium', page_url: page.url, detail: d.yearless ? `Event/offer date "${d.raw}" (no year written, read as ${d.date.toISOString().slice(0, 10)}) has already passed` : `Event/offer date ${d.raw} has already passed`, evidence: d.context.slice(0, 300) });
+    }
+    for (const p of page.seo || []) issues.push({ type: 'seo', page_url: page.url, ...p });
+    // Links to the site's own back end / test copy (admin.example.com): visitors leave the real site.
+    // Links already reported as broken are skipped so the same link isn't listed twice.
+    for (const [link, info] of Object.entries(page.linkInfo || {})) {
+      const host = backendHost(link, state.site.url);
+      // Only links people click; <link>/<script> tags in the page code (canonical etc.) are covered by the SEO check.
+      if (!host || brokenLinks.has(link) || /in the page code\)$/.test(info?.text || '')) continue;
+      issues.push({ type: 'wrong_link', severity: 'medium', page_url: page.url, link_text: info?.text || null, location: info?.where || null,
+        detail: `Link goes to ${host} (the back-end or test copy of the site) instead of the public site`, evidence: link });
     }
     const c = staleCopyright(page.text, now);
     if (c && !copyrightFlagged) {
@@ -309,7 +322,7 @@ export function dedupeIssues(issues) {
 function summarize(state) {
   const issues = dedupeIssues(state.issues);
   const counts = issues.reduce((m, i) => ({ ...m, [i.type]: (m[i.type] || 0) + 1 }), {});
-  const labels = { broken_image: 'image problems', broken_link: 'broken links', page_error: 'page errors', site_error: 'error messages', expired_date: 'expired dates', outdated_banner: 'outdated banners', outdated_content: 'outdated content' };
+  const labels = { broken_image: 'image problems', broken_link: 'broken links', page_error: 'page errors', site_error: 'error messages', expired_date: 'expired dates', outdated_banner: 'outdated banners', outdated_content: 'outdated content', seo: 'SEO problems', wrong_link: 'links to the back-end site' };
   const parts = Object.entries(counts).map(([k, v]) => `${v} ${labels[k] || k}`);
   return { summary: issues.length ? `Found ${parts.join(', ')} across ${state.pages.length} pages.` : `All clear: ${state.pages.length} pages, ${state.linksChecked} links and ${state.imagesChecked} images checked.` };
 }

@@ -15,7 +15,7 @@ const fmtTime = (d) => (d ? new Date(d).toLocaleString('en-IN', { day: 'numeric'
 const isNetworkError = (e) => e instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(e?.message || '');
 const elapsed = (d) => { const s = Math.max(0, Math.floor((Date.now() - new Date(d)) / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const daysLeft = (d) => (d ? Math.ceil((new Date(d) - Date.now()) / 86_400_000) : null);
-const ISSUE_LABELS = { broken_image: 'Image problem', broken_link: 'Broken link', page_error: 'Page error', site_error: 'Error message', expired_date: 'Expired date', outdated_banner: 'Outdated banner', outdated_content: 'Outdated content' };
+const ISSUE_LABELS = { broken_image: 'Image problem', broken_link: 'Broken link', page_error: 'Page error', site_error: 'Error message', expired_date: 'Expired date', outdated_banner: 'Outdated banner', outdated_content: 'Outdated content', seo: 'SEO', wrong_link: 'Link to back-end site' };
 
 function StatusDot({ status }) {
   return <span className={`dot dot-${status}`} title={status} />;
