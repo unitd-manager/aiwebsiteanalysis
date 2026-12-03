@@ -187,3 +187,15 @@ test('SEO tags and links that point to the wrong site are found', async () => {
   assert.equal(malformedLinkReason('https://www.qbotica.com/case-studies', site), null);
   assert.equal(malformedLinkReason('https://qbotica.com.au/x', site), null);
 });
+
+test('a link that redirects to the back-end site is reported with its text and every page', async () => {
+  const { backendRedirectIssue } = await import('../server/scanAgent.js');
+  const i = backendRedirectIssue('https://www.qbotica.com/featured-uipath-partner', 'https://admin.qbotica.com/services/featured-uipath-partner/',
+    [{ page: 'https://www.qbotica.com/', info: { text: 'A Certified and Featured UiPath Partner', where: 'In the footer' } }, { page: 'https://www.qbotica.com/about' }, { page: 'https://www.qbotica.com/' }],
+    'https://www.qbotica.com/');
+  assert.equal(i.type, 'wrong_link');
+  assert.equal(i.link_text, 'A Certified and Featured UiPath Partner');
+  assert.equal(i.location, 'In the footer');
+  assert.deepEqual(i.found_on, ['https://www.qbotica.com/', 'https://www.qbotica.com/about']);
+  assert.match(i.detail, /takes visitors to admin\.qbotica\.com \(the back-end site\).*redirects to https:\/\/admin\.qbotica\.com\/services/);
+});

@@ -60,6 +60,7 @@ async function crawl(state) {
   const seen = new Set(queue);
   const pages = [];
   const issues = [];
+  const refs = new Map(); // link -> pages that link to it, with the link's text and place on each page
   progress(state, 'Step 1 of 4: Reading pages…', true);
   while (queue.length && pages.length < max) {
     progress(state, `Step 1 of 4: Reading pages (${pages.length} of up to ${max} read)`);
@@ -70,6 +71,12 @@ async function crawl(state) {
         issues.push({ type: 'page_error', severity: 'high', page_url: p.url, detail: p.status ? `Page returns HTTP ${p.status}` : `Page could not load: ${p.error}` });
         continue;
       }
+      // An internal link that lands on the site's back end (admin.example.com) after redirects:
+      // report which link it is and every page it is on, and don't read the back-end site itself.
+      if (backendHost(p.finalUrl, state.site.url) && !backendHost(p.url, state.site.url)) {
+        issues.push(backendRedirectIssue(p.url, p.finalUrl, refs.get(p.url) || [], state.site.url));
+        continue;
+      }
       const links = extractLinks(p.html, p.finalUrl);
       const { images, emptyTags } = extractImages(p.html, p.finalUrl);
       pages.push({ url: p.finalUrl, title: pageTitle(p.html), text: pageText(p.html), links, linkInfo: extractLinkDetails(p.html, p.finalUrl), images, emptyTags, seo: seoProblems(p.html, state.site.url) });
@@ -78,11 +85,27 @@ async function crawl(state) {
         if (u.hostname.replace(/^www\./, '') !== host || !isPageLink(link) || /^\/(_next|wp-json|wp-admin|cdn-cgi)\//.test(u.pathname)) continue;
         u.search = '';
         const clean = u.toString();
+        if (!refs.has(clean)) refs.set(clean, []);
+        if (refs.get(clean).length < 200) refs.get(clean).push({ page: p.finalUrl, info: pages.at(-1).linkInfo?.[link] });
         if (!seen.has(clean) && seen.size < max * 5) { seen.add(clean); queue.push(clean); }
       }
     }
   }
   return { pages, issues };
+}
+
+/** Issue for a link on the public site that ends up on the back-end site after redirects. */
+export function backendRedirectIssue(link, finalUrl, referrers, siteUrl) {
+  const host = backendHost(finalUrl, siteUrl);
+  const first = referrers[0] || {};
+  return {
+    type: 'wrong_link', severity: 'high',
+    page_url: first.page || link,
+    found_on: referrers.length ? [...new Set(referrers.map((r) => r.page))] : undefined,
+    link_text: first.info?.text || null, location: first.info?.where || null,
+    detail: 'Clicking this link takes visitors to ' + host + ' (the back-end site), not the public site. It redirects to ' + finalUrl,
+    evidence: link
+  };
 }
 
 // A link only counts as dead if it fails twice (one-off network blips are common under load).
@@ -99,7 +122,7 @@ async function testLinkOnce(url) {
     let res = await fetch(url, { ...opts, method: 'HEAD' });
     // Many servers reject HEAD; confirm with GET before calling a link broken.
     if (res.status >= 400) { res = await fetch(url, { ...opts, method: 'GET' }); await res.body?.cancel(); }
-    return { status: res.status };
+    return { status: res.status, finalUrl: res.url };
   } catch (error) {
     if (isCertError(error)) {
       const p = await lenientGet(url, { timeoutMs: 15_000, maxBytes: 1 });
@@ -129,6 +152,11 @@ async function checkLinks(state) {
       // 401/403/429 usually mean "bots not allowed" (LinkedIn, etc.), not a broken link.
       // LinkedIn, Facebook and Instagram block bots with random codes; their results can't be trusted.
       if (/(^|\.)(linkedin|facebook|instagram|x|twitter)\.com$/i.test(new URL(link).hostname)) return;
+      // Works, but lands on the back-end site after redirects.
+      if (r.status && r.status < 400 && r.finalUrl && backendHost(r.finalUrl, state.site.url) && !backendHost(link, state.site.url)) {
+        issues.push(backendRedirectIssue(link, r.finalUrl, whereUsed.get(link).map((p) => ({ page: p.url, info: p.linkInfo?.[link] })), state.site.url));
+        return;
+      }
       if (r.status === 0 || (r.status >= 400 && ![401, 403, 405, 429, 999].includes(r.status))) {
         const timedOut = r.status === 0 && /No response within/.test(r.error || '');
         const internal = new URL(link).hostname.replace(/^www\./, '') === new URL(state.site.url).hostname.replace(/^www\./, '');
