@@ -37,9 +37,12 @@ function progress(state, text, force = false) {
   pool.query('UPDATE scans SET progress = ? WHERE id = ?', [text.slice(0, 200), state.scanId]).catch(() => {});
 }
 
+// How long to wait for a page, link or image before calling it "no response" (LINK_TIMEOUT_SECONDS, default 60).
+const loadTimeoutMs = () => Number(process.env.LINK_TIMEOUT_SECONDS || 60) * 1000;
+
 async function fetchPage(url) {
   try {
-    const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(20_000), headers: { 'user-agent': USER_AGENT, accept: 'text/html,*/*' } });
+    const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(loadTimeoutMs()), headers: { 'user-agent': USER_AGENT, accept: 'text/html,*/*' } });
     const type = res.headers.get('content-type') || '';
     const html = type.includes('html') ? await readCapped(res, 1_500_000) : (await res.body?.cancel(), '');
     return { url, finalUrl: res.url, status: res.status, html };
@@ -48,7 +51,7 @@ async function fetchPage(url) {
       const p = await lenientGet(url);
       if (p.status) return { url, finalUrl: p.url, status: p.status, html: p.html };
     }
-    return { url, finalUrl: url, status: 0, html: '', error: describeFetchError(error, 20_000) };
+    return { url, finalUrl: url, status: 0, html: '', error: describeFetchError(error, loadTimeoutMs()) };
   }
 }
 
@@ -117,7 +120,7 @@ async function testLink(url) {
 }
 
 async function testLinkOnce(url) {
-  const opts = { redirect: 'follow', signal: AbortSignal.timeout(15_000), headers: { 'user-agent': USER_AGENT } };
+  const opts = { redirect: 'follow', signal: AbortSignal.timeout(loadTimeoutMs()), headers: { 'user-agent': USER_AGENT } };
   try {
     let res = await fetch(url, { ...opts, method: 'HEAD' });
     // Many servers reject HEAD; confirm with GET before calling a link broken.
@@ -125,10 +128,10 @@ async function testLinkOnce(url) {
     return { status: res.status, finalUrl: res.url };
   } catch (error) {
     if (isCertError(error)) {
-      const p = await lenientGet(url, { timeoutMs: 15_000, maxBytes: 1 });
+      const p = await lenientGet(url, { timeoutMs: loadTimeoutMs(), maxBytes: 1 });
       if (p.status) return { status: p.status };
     }
-    return { status: 0, error: describeFetchError(error, 15_000) };
+    return { status: 0, error: describeFetchError(error, loadTimeoutMs()) };
   }
 }
 
@@ -191,7 +194,7 @@ export function judgeImage({ status, contentType, length, error }) {
 }
 
 async function loadImageOnce(url) {
-  const opts = { redirect: 'follow', signal: AbortSignal.timeout(15_000), headers: { 'user-agent': USER_AGENT, accept: 'image/avif,image/webp,image/*,*/*' } };
+  const opts = { redirect: 'follow', signal: AbortSignal.timeout(loadTimeoutMs()), headers: { 'user-agent': USER_AGENT, accept: 'image/avif,image/webp,image/*,*/*' } };
   try {
     const res = await fetch(url, { ...opts, method: 'GET' });
     const length = Number(res.headers.get('content-length') ?? -1);
@@ -199,10 +202,10 @@ async function loadImageOnce(url) {
     return { status: res.status, contentType: res.headers.get('content-type'), length };
   } catch (error) {
     if (isCertError(error)) {
-      const p = await lenientGet(url, { timeoutMs: 15_000, maxBytes: 1 });
+      const p = await lenientGet(url, { timeoutMs: loadTimeoutMs(), maxBytes: 1 });
       if (p.status) return p;
     }
-    return { status: 0, error: describeFetchError(error, 15_000) };
+    return { status: 0, error: describeFetchError(error, loadTimeoutMs()) };
   }
 }
 
