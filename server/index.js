@@ -19,7 +19,8 @@ export const PLANS = {
   growth: { label: 'Growth', sites: 15, price: 1499 },
   agency: { label: 'Agency', sites: 50, price: 2499 }
 };
-const plan = () => PLANS[(process.env.PLAN || 'starter').toLowerCase()] || PLANS.starter;
+// No PLAN in .env (or an unknown one) = no limit. Set PLAN when the tool is sold to a client.
+const plan = () => PLANS[(process.env.PLAN || '').trim().toLowerCase()] || null;
 
 export const app = express();
 app.use(express.json({ limit: '100kb' }));
@@ -76,7 +77,7 @@ app.get('/api/overview', wrap(async (req, res) => {
   const [[expiring]] = await pool.query('SELECT SUM(ssl_expires_at < UTC_TIMESTAMP() + INTERVAL 30 DAY) AS ssl_soon, SUM(domain_expires_at < UTC_TIMESTAMP() + INTERVAL 30 DAY) AS domain_soon FROM sites');
   const [[openIssues]] = await pool.query(`SELECT COALESCE(SUM(n), 0) AS n FROM (${OPEN_ISSUES_SQL}) o`);
   res.json({
-    plan: { ...plan(), key: (process.env.PLAN || 'starter').toLowerCase() },
+    plan: plan() && { ...plan(), key: process.env.PLAN.trim().toLowerCase() },
     ai: { mode: getAiMode(), enabled: isAiEnabled() },
     channels: { email: channelStatus().email.ready, whatsapp: channelStatus().whatsapp.ready },
     brand: { name: setting('brand_name', 'SiteGuard'), color: setting('brand_color', '#0f766e') },
@@ -104,7 +105,7 @@ app.post('/api/sites', wrap(async (req, res) => {
   if (dup) return res.status(200).json({ ...(await getSite(dup.id)), existing: true });
 
   const [[{ n }]] = await pool.query('SELECT COUNT(*) AS n FROM sites');
-  if (n >= plan().sites) throw new BadRequest(`Your ${plan().label} plan allows ${plan().sites} sites. Upgrade the plan to add more.`);
+  if (plan() && n >= plan().sites) throw new BadRequest(`Your ${plan().label} plan allows ${plan().sites} sites. Upgrade the plan to add more.`);
   const [r] = await pool.query('INSERT INTO sites SET ?', [data]);
   const site = await getSite(r.insertId);
   // Check and analyze right away so results appear without waiting for the schedule.

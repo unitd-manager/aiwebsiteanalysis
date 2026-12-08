@@ -75,7 +75,7 @@ On a site's page, **View monthly report** opens the report and **Download PDF** 
 
 ## Plans
 
-`PLAN` in `.env` limits how many sites can be added:
+`PLAN` in `.env` limits how many sites can be added. Leave it empty for no limit (the default); set it when the tool is given to a client:
 
 | Plan | Sites | Price |
 |---|---|---|

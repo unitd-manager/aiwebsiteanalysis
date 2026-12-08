@@ -31,7 +31,7 @@ function Expiry({ date }) {
 function Overview({ data }) {
   if (!data) return null;
   const tiles = [
-    ['Sites monitored', `${data.sites.total} / ${data.plan.sites}`],
+    ['Sites monitored', data.plan ? `${data.sites.total} / ${data.plan.sites}` : data.sites.total],
     ['Up', data.sites.up, 'ok'],
     ['Down', data.sites.down, data.sites.down ? 'bad' : ''],
     ['Expiring ≤30 days', data.expiringSoon.ssl + data.expiringSoon.domain, data.expiringSoon.ssl + data.expiringSoon.domain ? 'warn' : ''],
@@ -43,7 +43,7 @@ function Overview({ data }) {
         {tiles.map(([label, value, cls]) => <div key={label} className="tile"><div className={`tile-value ${cls || ''}`}>{value}</div><div className="muted">{label}</div></div>)}
       </div>
       <div className="notice-row">
-        <span>Plan: <b>{data.plan.label}</b> (₹{data.plan.price.toLocaleString('en-IN')}/mo)</span>
+        {data.plan && <span>Plan: <b>{data.plan.label}</b> (₹{data.plan.price.toLocaleString('en-IN')}/mo)</span>}
         <span>AI scan: <b className={data.ai.enabled ? 'ok' : 'warn'}>{data.ai.enabled ? data.ai.mode : 'rules only'}</b></span>
         <span>Email: <b className={data.channels.email ? 'ok' : 'warn'}>{data.channels.email ? 'on' : 'not set'}</b></span>
         <span>WhatsApp: <b className={data.channels.whatsapp ? 'ok' : 'warn'}>{data.channels.whatsapp ? 'on' : 'not set'}</b></span>
