@@ -199,3 +199,15 @@ test('a link that redirects to the back-end site is reported with its text and e
   assert.deepEqual(i.found_on, ['https://www.qbotica.com/', 'https://www.qbotica.com/about']);
   assert.match(i.detail, /takes visitors to admin\.qbotica\.com \(the back-end site\).*redirects to https:\/\/admin\.qbotica\.com\/services/);
 });
+
+test('reads every page from the sitemap, following sitemap indexes and robots.txt', async () => {
+  const { sitemapUrls } = await import('../server/scanAgent.js');
+  const files = {
+    'https://www.site.test/robots.txt': 'User-agent: *\nSitemap: https://www.site.test/sitemap_index.xml',
+    'https://www.site.test/sitemap_index.xml': '<sitemapindex><sitemap><loc>https://www.site.test/post-sitemap.xml</loc></sitemap><sitemap><loc>https://www.site.test/page-sitemap.xml</loc></sitemap></sitemapindex>',
+    'https://www.site.test/post-sitemap.xml': '<urlset><url><loc>https://www.site.test/blog/a/</loc></url><url><loc><![CDATA[https://www.site.test/blog/b/]]></loc></url></urlset>',
+    'https://www.site.test/page-sitemap.xml': '<urlset><url><loc>https://www.site.test/about/</loc></url><url><loc>https://other.test/x/</loc></url><url><loc>https://www.site.test/file.pdf</loc></url></urlset>'
+  };
+  const urls = await sitemapUrls('https://www.site.test/', async (u) => files[u] || '');
+  assert.deepEqual(urls.sort(), ['https://www.site.test/about/', 'https://www.site.test/blog/a/', 'https://www.site.test/blog/b/']);
+});

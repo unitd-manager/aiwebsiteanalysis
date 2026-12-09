@@ -2,7 +2,7 @@
 //
 //   crawl ─► checkLinks ─► ruleChecks ─► aiReview ─► report
 //
-// crawl:      visit same-site pages (up to SCAN_MAX_PAGES), record HTTP errors
+// crawl:      visit every same-site page (from the sitemap and by following links), record HTTP errors
 // checkLinks: test every unique link once (internal and external) for 4xx/5xx/dead
 // ruleChecks: visible error messages, expired event/offer dates, stale © year
 // aiReview:   LLM reads each page's text and flags outdated banners/pop-ups/content (skipped in free mode)
@@ -55,18 +55,55 @@ async function fetchPage(url) {
   }
 }
 
+/**
+ * Every page address listed in the site's sitemap(s): robots.txt "Sitemap:" lines, /sitemap.xml,
+ * /sitemap_index.xml and /wp-sitemap.xml. Sitemap indexes (WordPress, Yoast, Rank Math) are followed.
+ * Pages that no other page links to are only found this way.
+ */
+export async function sitemapUrls(siteUrl, get = fetchText) {
+  const base = new URL(siteUrl);
+  const host = base.hostname.replace(/^www\./, '');
+  const todo = ['/sitemap.xml', '/sitemap_index.xml', '/wp-sitemap.xml'].map((p) => new URL(p, base).href);
+  for (const m of (await get(new URL('/robots.txt', base).href)).matchAll(/^\s*sitemap:\s*(\S+)/gim)) todo.unshift(m[1]);
+  const done = new Set();
+  const pages = new Set();
+  while (todo.length && done.size < 200) {
+    const sm = todo.shift();
+    if (done.has(sm)) continue;
+    done.add(sm);
+    const xml = await get(sm);
+    const isIndex = /<sitemapindex/i.test(xml);
+    for (const m of xml.matchAll(/<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]\s]+)/gi)) {
+      let u; try { u = new URL(m[1].replace(/&amp;/g, '&')); } catch { continue; }
+      if (u.hostname.replace(/^www\./, '') !== host) continue;
+      if (isIndex || /\.xml(\.gz)?$/i.test(u.pathname)) { if (!done.has(u.href)) todo.push(u.href); }
+      else if (isPageLink(u.href)) { u.search = ''; u.hash = ''; pages.add(u.href); }
+    }
+  }
+  return [...pages];
+}
+
+async function fetchText(url) {
+  try {
+    const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(loadTimeoutMs()), headers: { 'user-agent': USER_AGENT } });
+    return res.ok ? await res.text() : '';
+  } catch { return ''; }
+}
+
 async function crawl(state) {
   const start = new URL(state.site.url);
   const host = start.hostname.replace(/^www\./, '');
-  const max = Number(process.env.SCAN_MAX_PAGES || 40);
+  // Only a safety cap for sites that generate endless pages; normal sites are read in full.
+  const max = Number(process.env.SCAN_MAX_PAGES || 5000);
   const queue = [start.toString()];
   const seen = new Set(queue);
   const pages = [];
   const issues = [];
   const refs = new Map(); // link -> pages that link to it, with the link's text and place on each page
-  progress(state, 'Step 1 of 4: Reading pages…', true);
+  progress(state, 'Step 1 of 4: Reading the sitemap…', true);
+  for (const u of await sitemapUrls(state.site.url)) if (!seen.has(u)) { seen.add(u); queue.push(u); }
   while (queue.length && pages.length < max) {
-    progress(state, `Step 1 of 4: Reading pages (${pages.length} of up to ${max} read)`);
+    progress(state, `Step 1 of 4: Reading pages (${pages.length} read, ${queue.length} more to go)`);
     const batch = queue.splice(0, 4);
     const results = await Promise.all(batch.map(fetchPage));
     for (const p of results) {
@@ -90,7 +127,7 @@ async function crawl(state) {
         const clean = u.toString();
         if (!refs.has(clean)) refs.set(clean, []);
         if (refs.get(clean).length < 200) refs.get(clean).push({ page: p.finalUrl, info: pages.at(-1).linkInfo?.[link] });
-        if (!seen.has(clean) && seen.size < max * 5) { seen.add(clean); queue.push(clean); }
+        if (!seen.has(clean) && seen.size < max) { seen.add(clean); queue.push(clean); }
       }
     }
   }
@@ -143,7 +180,7 @@ async function checkLinks(state) {
     if (!whereUsed.has(link)) whereUsed.set(link, []);
     whereUsed.get(link).push(page);
   }
-  const links = [...whereUsed.keys()].slice(0, 600);
+  const links = [...whereUsed.keys()];
   const issues = [];
   progress(state, `Step 2 of 4: Checking links (0 of ${links.length})`, true);
   for (let i = 0; i < links.length; i += 8) {
@@ -218,7 +255,7 @@ async function checkImages(state) {
     }
     for (const img of page.images || []) if (!where.has(img.url)) where.set(img.url, { page: page.url, ...img });
   }
-  const urls = [...where.keys()].slice(0, 800);
+  const urls = [...where.keys()];
   progress(state, `Step 3 of 4: Checking images (0 of ${urls.length})`, true);
   for (let i = 0; i < urls.length; i += 8) {
     progress(state, `Step 3 of 4: Checking images (${i} of ${urls.length})`);

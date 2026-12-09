@@ -23,7 +23,7 @@ SiteGuard checks every client website around the clock. When a site goes down, i
 crawl ─► checkLinks ─► checkImages ─► ruleChecks ─► aiReview ─► summarize ─► save + notify web team
 ```
 
-- **crawl:** visits up to `SCAN_MAX_PAGES` same-site pages and flags pages that return errors.
+- **crawl:** reads every page and post in the sitemap, plus every page found by following links, and flags pages that return errors. `SCAN_MAX_PAGES` (default 5000) is only a safety cap.
 - **checkLinks:** tests every unique link once. A link counts as broken only if it fails twice. Social sites that block bots are skipped.
 - **checkImages:** loads every image (including lazy-loaded images, `srcset`, CSS backgrounds and `og:image`) and flags missing or broken ones, plus images served from a dev or staging server.
 - **ruleChecks:** finds visible error messages (PHP / WordPress / database / gateway), past event or offer dates (including dates written without a year, such as "October 26th"), and a stale © year.
