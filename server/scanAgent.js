@@ -95,13 +95,22 @@ async function crawl(state) {
   const host = start.hostname.replace(/^www\./, '');
   // Only a safety cap for sites that generate endless pages; normal sites are read in full.
   const max = Number(process.env.SCAN_MAX_PAGES || 5000);
-  const queue = [start.toString()];
+  // One address per page: example.com/x, www.example.com/x/ and ?utm=... are the same page, so it is
+  // read once. (Links written in another form are still tested one by one in checkLinks.)
+  const canon = (link) => {
+    const u = new URL(link);
+    u.hostname = start.hostname; u.search = ''; u.hash = '';
+    if (u.pathname.length > 1) u.pathname = u.pathname.replace(/\/+$/, '');
+    return u.toString();
+  };
+  const queue = [canon(start.toString())];
   const seen = new Set(queue);
+  const read = new Set(); // final addresses already read (after redirects)
   const pages = [];
   const issues = [];
   const refs = new Map(); // link -> pages that link to it, with the link's text and place on each page
   progress(state, 'Step 1 of 4: Reading the sitemap…', true);
-  for (const u of await sitemapUrls(state.site.url)) if (!seen.has(u)) { seen.add(u); queue.push(u); }
+  for (const u of (await sitemapUrls(state.site.url)).map(canon)) if (!seen.has(u)) { seen.add(u); queue.push(u); }
   while (queue.length && pages.length < max) {
     progress(state, `Step 1 of 4: Reading pages (${pages.length} read, ${queue.length} more to go)`);
     const batch = queue.splice(0, 4);
@@ -117,14 +126,17 @@ async function crawl(state) {
         issues.push(backendRedirectIssue(p.url, p.finalUrl, refs.get(p.url) || [], state.site.url));
         continue;
       }
+      // Several addresses that redirect to the same page: read that page only once.
+      const finalKey = canon(p.finalUrl);
+      if (read.has(finalKey)) continue;
+      read.add(finalKey);
       const links = extractLinks(p.html, p.finalUrl);
       const { images, emptyTags } = extractImages(p.html, p.finalUrl);
       pages.push({ url: p.finalUrl, title: pageTitle(p.html), text: pageText(p.html), links, linkInfo: extractLinkDetails(p.html, p.finalUrl), images, emptyTags, seo: seoProblems(p.html, state.site.url) });
       for (const link of links) {
         const u = new URL(link);
         if (u.hostname.replace(/^www\./, '') !== host || !isPageLink(link) || /^\/(_next|wp-json|wp-admin|cdn-cgi)\//.test(u.pathname)) continue;
-        u.search = '';
-        const clean = u.toString();
+        const clean = canon(link);
         if (!refs.has(clean)) refs.set(clean, []);
         if (refs.get(clean).length < 200) refs.get(clean).push({ page: p.finalUrl, info: pages.at(-1).linkInfo?.[link] });
         if (!seen.has(clean) && seen.size < max) { seen.add(clean); queue.push(clean); }
