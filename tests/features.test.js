@@ -211,3 +211,17 @@ test('reads every page from the sitemap, following sitemap indexes and robots.tx
   const urls = await sitemapUrls('https://www.site.test/', async (u) => files[u] || '');
   assert.deepEqual(urls.sort(), ['https://www.site.test/about/', 'https://www.site.test/blog/a/', 'https://www.site.test/blog/b/']);
 });
+
+test('no false alarms: embedded images, Gravatar d=404 avatars, dates in news articles', async () => {
+  const { extractImages, isOptionalAvatar, isNewsArticle } = await import('../server/pages.js');
+  const big = 'data:image/png;base64,' + 'A'.repeat(400);
+  assert.equal(extractImages(`<img src="${big}" alt="logo">`, 'https://s.test/').emptyTags.length, 0);
+  assert.equal(extractImages('<img src="data:image/gif;base64,R0lGODlhAQABAAAAACw=">', 'https://s.test/').emptyTags.length, 1);
+  assert.equal(extractImages('<img alt="x">', 'https://s.test/').emptyTags.length, 1);
+  assert.ok(isOptionalAvatar('https://secure.gravatar.com/avatar/abc?s=240&d=404&r=g'));
+  assert.ok(!isOptionalAvatar('https://secure.gravatar.com/avatar/abc?s=240&d=mm'));
+  assert.equal(extractImages('<img src="https://secure.gravatar.com/avatar/abc?s=96&d=404&r=g">', 'https://s.test/').images.length, 0);
+  assert.ok(isNewsArticle('https://s.test/newsroom/we-won-an-award'));
+  assert.ok(!isNewsArticle('https://s.test/newsroom'));
+  assert.ok(!isNewsArticle('https://s.test/webinars/join-us'));
+});

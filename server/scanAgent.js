@@ -10,7 +10,7 @@
 import { StateGraph, Annotation, START, END } from '@langchain/langgraph';
 import { pool, toSql } from './db.js';
 import { USER_AGENT, readCapped, describeFetchError, isCertError, lenientGet } from './checks/uptime.js';
-import { pageText, pageTitle, extractLinks, extractLinkDetails, extractImages, isDevHost, isPageLink, findErrorMessages, expiredEventDates, staleCopyright, seoProblems, backendHost, malformedLinkReason } from './pages.js';
+import { pageText, pageTitle, extractLinks, extractLinkDetails, extractImages, isDevHost, isPageLink, findErrorMessages, expiredEventDates, staleCopyright, seoProblems, backendHost, malformedLinkReason, isOptionalAvatar, isNewsArticle } from './pages.js';
 import { createChatModel, isAiEnabled, textOf } from './ai.js';
 import { raiseAlert } from './notify.js';
 import { classifyIssues, loadIssueMemory, setIssueStatus } from './issues.js';
@@ -204,6 +204,7 @@ async function checkLinks(state) {
       // 401/403/429 usually mean "bots not allowed" (LinkedIn, etc.), not a broken link.
       // LinkedIn, Facebook and Instagram block bots with random codes; their results can't be trusted.
       if (/(^|\.)(linkedin|facebook|instagram|x|twitter)\.com$/i.test(new URL(link).hostname)) return;
+      if (isOptionalAvatar(link)) return;
       // Works, but lands on the back-end site after redirects.
       if (r.status && r.status < 400 && r.finalUrl && backendHost(r.finalUrl, state.site.url) && !backendHost(link, state.site.url)) {
         issues.push(backendRedirectIssue(link, r.finalUrl, whereUsed.get(link).map((p) => ({ page: p.url, info: p.linkInfo?.[link] })), state.site.url));
@@ -317,7 +318,7 @@ async function ruleChecks(state) {
   for (const page of state.pages) {
     for (const e of findErrorMessages(page.text)) issues.push({ type: 'site_error', severity: 'high', page_url: page.url, detail: e.label, evidence: e.evidence });
     const seenDates = new Set();
-    for (const d of expiredEventDates(page.text, now)) {
+    for (const d of isNewsArticle(page.url) ? [] : expiredEventDates(page.text, now)) {
       if (seenDates.has(d.raw)) continue;
       seenDates.add(d.raw);
       issues.push({ type: 'expired_date', severity: 'medium', page_url: page.url, detail: d.yearless ? `Event/offer date "${d.raw}" (no year written, read as ${d.date.toISOString().slice(0, 10)}) has already passed` : `Event/offer date ${d.raw} has already passed`, evidence: d.context.slice(0, 300) });

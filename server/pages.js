@@ -101,6 +101,15 @@ export const isDevHost = (url) => {
 const isPlaceholder = (src) => /^data:/i.test(src) || /(placeholder|blank|spacer|lazy|pixel)\.(gif|png|svg)/i.test(src);
 
 /**
+ * WordPress asks Gravatar for author photos with d=404 ("send 404 if this author has no photo")
+ * and shows a default picture instead. That 404 is by design, not a broken image or link.
+ */
+export const isOptionalAvatar = (url) => /(^|\.)gravatar\.com\/avatar\//i.test(String(url).replace(/^https?:\/\//, '')) && /[?&]d=404\b/i.test(String(url));
+
+/** Dated news / press articles: dates in them are history, not an expired event or offer. */
+export const isNewsArticle = (url) => { try { return /^\/(newsroom|news|press|press-releases?|insights?|media)\/./i.test(new URL(url).pathname); } catch { return false; } };
+
+/**
  * Every image a visitor should see on the page, with where it came from.
  * Returns { images: [{ url, alt, source }], emptyTags: [snippet] }. emptyTags are <img> tags
  * with no usable address at all, which always show as a missing image.
@@ -110,7 +119,7 @@ export function extractImages(html, baseUrl) {
   const emptyTags = [];
   const add = (raw, alt, source) => {
     const value = decode(String(raw || '').trim());
-    if (!value || isPlaceholder(value)) return false;
+    if (!value || isPlaceholder(value) || isOptionalAvatar(value)) return false;
     try {
       const u = new URL(value, baseUrl);
       if (!/^https?:$/.test(u.protocol) || TRACKERS.test(u.toString())) return false;
@@ -127,7 +136,10 @@ export function extractImages(html, baseUrl) {
     const alt = decode(attr(tag, 'alt') || '').trim();
     // Lazy-loading plugins keep the real address in data-* attributes and a placeholder in src.
     const candidates = [attr(tag, 'data-src'), attr(tag, 'data-lazy-src'), attr(tag, 'data-original'), firstSrcsetUrl(attr(tag, 'data-srcset')), attr(tag, 'src'), firstSrcsetUrl(attr(tag, 'srcset'))];
-    if (!candidates.some((c) => add(c, alt, 'img'))) emptyTags.push(tag.slice(0, 200));
+    // An image embedded in the page itself (data:image/png;base64,... of real size) shows fine.
+    // Tiny data: values are lazy-load placeholders and don't count.
+    const embedded = candidates.some((c) => /^data:image\//i.test(String(c || '').trim()) && String(c).length > 200);
+    if (!candidates.some((c) => add(c, alt, 'img')) && !embedded) emptyTags.push(tag.slice(0, 200));
   }
   for (const [tag] of text.matchAll(/<source\b[^>]*>/gi)) {
     if (/type\s*=\s*["'](video|audio)/i.test(tag)) continue;
