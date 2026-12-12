@@ -27,7 +27,7 @@ export async function buildReport(siteId, month) {
   // Clients see open issues only (not ones the team marked fixed or ignored).
   const [issues] = scan ? await pool.query(`SELECT si.type, si.severity, si.page_url, si.detail, si.evidence, si.link_text, si.location, si.found_on FROM scan_issues si
       LEFT JOIN issue_status st ON st.site_id = si.site_id AND st.fingerprint = si.fingerprint
-      WHERE si.scan_id = ? AND st.status IS NULL ORDER BY FIELD(si.severity, "high", "medium", "low") LIMIT 25`, [scan.id]) : [[]];
+      WHERE si.scan_id = ? AND st.status IS NULL ORDER BY FIELD(si.severity, "high", "medium", "low"), si.type`, [scan.id]) : [[]];
 
   const total = Number(stats.total || 0);
   const uptime = total ? (Number(stats.up) / total) * 100 : null;
