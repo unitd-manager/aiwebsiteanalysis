@@ -220,7 +220,9 @@ test('no false alarms: embedded images, Gravatar d=404 avatars, dates in news ar
   assert.equal(extractImages('<img alt="x">', 'https://s.test/').emptyTags.length, 1);
   assert.ok(isOptionalAvatar('https://secure.gravatar.com/avatar/abc?s=240&d=404&r=g'));
   assert.ok(!isOptionalAvatar('https://secure.gravatar.com/avatar/abc?s=240&d=mm'));
-  assert.equal(extractImages('<img src="https://secure.gravatar.com/avatar/abc?s=96&d=404&r=g">', 'https://s.test/').images.length, 0);
+  const av = extractImages('<img class="author-photo" src="https://secure.gravatar.com/avatar/abc?s=240&amp;d=404&amp;r=g" alt="admin"/>', 'https://s.test/');
+  assert.equal(av.images.length, 0);
+  assert.equal(av.emptyTags.length, 0);
   assert.ok(isNewsArticle('https://s.test/newsroom/we-won-an-award'));
   assert.ok(!isNewsArticle('https://s.test/newsroom'));
   assert.ok(!isNewsArticle('https://s.test/webinars/join-us'));

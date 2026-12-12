@@ -138,7 +138,10 @@ export function extractImages(html, baseUrl) {
     const candidates = [attr(tag, 'data-src'), attr(tag, 'data-lazy-src'), attr(tag, 'data-original'), firstSrcsetUrl(attr(tag, 'data-srcset')), attr(tag, 'src'), firstSrcsetUrl(attr(tag, 'srcset'))];
     // An image embedded in the page itself (data:image/png;base64,... of real size) shows fine.
     // Tiny data: values are lazy-load placeholders and don't count.
-    const embedded = candidates.some((c) => /^data:image\//i.test(String(c || '').trim()) && String(c).length > 200);
+    const embedded = candidates.some((c) => {
+      const v = decode(String(c || '').trim());
+      return (/^data:image\//i.test(v) && v.length > 200) || isOptionalAvatar(v);
+    });
     if (!candidates.some((c) => add(c, alt, 'img')) && !embedded) emptyTags.push(tag.slice(0, 200));
   }
   for (const [tag] of text.matchAll(/<source\b[^>]*>/gi)) {
