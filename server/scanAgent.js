@@ -184,6 +184,43 @@ async function testLinkOnce(url) {
   }
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Failures with no HTTP answer at all (DNS lookup failed, connection refused/reset, no response):
+// these are often our own internet dropping for a moment, not the site. HTTP errors (404 etc.) are real answers.
+export const isNetworkFailure = (r) => !!r && !r.status;
+
+// Before trusting a network failure, make sure our own connection works again: wait until the site's
+// home page (or a well-known site) answers, for up to `maxWaitMs`. Returns true when the network is back.
+export async function waitForNetwork(siteUrl, { probe = testLinkOnce, maxWaitMs = 5 * 60_000, stepMs = 15_000, onWait = () => {} } = {}) {
+  const started = Date.now();
+  for (;;) {
+    const [site, other] = await Promise.all([probe(siteUrl), probe('https://www.google.com/')]);
+    if (site.status || other.status) return true;
+    if (Date.now() - started >= maxWaitMs) return false;
+    onWait();
+    await sleep(stepMs);
+  }
+}
+
+// Re-test every network failure at the end of a step, slowly, once the connection is back.
+// Only failures that happen again are kept. `results` is a Map url -> result, updated in place.
+export async function recheckNetworkFailures(results, test, { siteUrl, onProgress = () => {}, waitOpts = {}, pauseMs = 10_000 } = {}) {
+  const failed = [...results.entries()].filter(([, r]) => isNetworkFailure(r)).map(([u]) => u);
+  if (!failed.length) return 0;
+  await waitForNetwork(siteUrl, waitOpts);
+  if (pauseMs) await sleep(pauseMs);
+  let done = 0;
+  for (let i = 0; i < failed.length; i += 4) {
+    onProgress(done, failed.length);
+    const chunk = failed.slice(i, i + 4);
+    const again = await Promise.all(chunk.map(test));
+    chunk.forEach((u, j) => results.set(u, again[j]));
+    done += chunk.length;
+  }
+  return failed.length;
+}
+
 async function checkLinks(state) {
   const crawled = new Set(state.pages.map((p) => p.url));
   const whereUsed = new Map();
@@ -195,11 +232,21 @@ async function checkLinks(state) {
   const links = [...whereUsed.keys()];
   const issues = [];
   progress(state, `Step 2 of 4: Checking links (0 of ${links.length})`, true);
+  const tested = new Map();
   for (let i = 0; i < links.length; i += 8) {
     progress(state, `Step 2 of 4: Checking links (${i} of ${links.length})`);
     const chunk = links.slice(i, i + 8);
     const results = await Promise.all(chunk.map(testLink));
-    results.forEach((r, j) => {
+    chunk.forEach((u, j) => tested.set(u, results[j]));
+  }
+  await recheckNetworkFailures(tested, testLink, {
+    siteUrl: state.site.url,
+    onProgress: (n, total) => progress(state, `Step 2 of 4: Re-checking ${total} links that got no answer (${n} of ${total})`, true),
+    waitOpts: { onWait: () => progress(state, 'Step 2 of 4: Internet connection seems down, waiting before re-checking links…', true) }
+  });
+  {
+    const chunk = [...tested.keys()];
+    chunk.map((u) => tested.get(u)).forEach((r, j) => {
       const link = chunk[j];
       // 401/403/429 usually mean "bots not allowed" (LinkedIn, etc.), not a broken link.
       // LinkedIn, Facebook and Instagram block bots with random codes; their results can't be trusted.
@@ -270,14 +317,25 @@ async function checkImages(state) {
   }
   const urls = [...where.keys()];
   progress(state, `Step 3 of 4: Checking images (0 of ${urls.length})`, true);
+  const loadImage = async (u) => {
+    const first = await loadImageOnce(u);
+    return first.status ? first : (await sleep(2_000), loadImageOnce(u));
+  };
+  const loaded = new Map();
   for (let i = 0; i < urls.length; i += 8) {
     progress(state, `Step 3 of 4: Checking images (${i} of ${urls.length})`);
     const chunk = urls.slice(i, i + 8);
-    const results = await Promise.all(chunk.map(async (u) => {
-      const first = await loadImageOnce(u);
-      return first.status ? first : (await new Promise((r) => setTimeout(r, 2_000)), loadImageOnce(u));
-    }));
-    results.forEach((r, j) => {
+    const results = await Promise.all(chunk.map(loadImage));
+    chunk.forEach((u, j) => loaded.set(u, results[j]));
+  }
+  await recheckNetworkFailures(loaded, loadImage, {
+    siteUrl: state.site.url,
+    onProgress: (n, total) => progress(state, `Step 3 of 4: Re-checking ${total} images that got no answer (${n} of ${total})`, true),
+    waitOpts: { onWait: () => progress(state, 'Step 3 of 4: Internet connection seems down, waiting before re-checking images…', true) }
+  });
+  {
+    const chunk = [...loaded.keys()];
+    chunk.map((u) => loaded.get(u)).forEach((r, j) => {
       const problem = judgeImage(r);
       if (!problem) return;
       const img = where.get(chunk[j]);
