@@ -205,20 +205,28 @@ export async function waitForNetwork(siteUrl, { probe = testLinkOnce, maxWaitMs 
 
 // Re-test every network failure at the end of a step, slowly, once the connection is back.
 // Only failures that happen again are kept. `results` is a Map url -> result, updated in place.
-export async function recheckNetworkFailures(results, test, { siteUrl, onProgress = () => {}, waitOpts = {}, pauseMs = 10_000 } = {}) {
-  const failed = [...results.entries()].filter(([, r]) => isNetworkFailure(r)).map(([u]) => u);
-  if (!failed.length) return 0;
-  await waitForNetwork(siteUrl, waitOpts);
-  if (pauseMs) await sleep(pauseMs);
-  let done = 0;
-  for (let i = 0; i < failed.length; i += 4) {
-    onProgress(done, failed.length);
-    const chunk = failed.slice(i, i + 4);
-    const again = await Promise.all(chunk.map(test));
-    chunk.forEach((u, j) => results.set(u, again[j]));
-    done += chunk.length;
+// A long or repeated internet drop can hit the recheck too, so it runs in rounds: each round
+// waits for the connection, re-tests what still got no answer, and the next round runs only if
+// the last one fixed something (so real dead sites don't keep the scan going forever).
+export async function recheckNetworkFailures(results, test, { siteUrl, onProgress = () => {}, waitOpts = {}, pauseMs = 10_000, rounds = 4 } = {}) {
+  const stillFailing = () => [...results.entries()].filter(([, r]) => isNetworkFailure(r)).map(([u]) => u);
+  const first = stillFailing().length;
+  for (let round = 1; round <= rounds; round++) {
+    const failed = stillFailing();
+    if (!failed.length) break;
+    await waitForNetwork(siteUrl, { maxWaitMs: 15 * 60_000, ...waitOpts });
+    if (pauseMs) await sleep(pauseMs);
+    let done = 0;
+    for (let i = 0; i < failed.length; i += 4) {
+      onProgress(done, failed.length, round);
+      const chunk = failed.slice(i, i + 4);
+      const again = await Promise.all(chunk.map(test));
+      chunk.forEach((u, j) => results.set(u, again[j]));
+      done += chunk.length;
+    }
+    if (stillFailing().length === failed.length) break; // nothing came back this round: they are really failing
   }
-  return failed.length;
+  return first;
 }
 
 async function checkLinks(state) {
